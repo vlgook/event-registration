@@ -74,7 +74,7 @@
 
 ## Робота без інтернету
 
-Скачайте репозиторій (Code → Download ZIP) і відкрийте `index.html`. Бібліотека для Excel ([SheetJS](https://sheetjs.com), Apache 2.0) лежить у `vendor/`, тож інтернет не потрібен.
+Скачайте репозиторій (Code → Download ZIP) і відкрийте `index.html`. Бібліотека для Excel ([SheetJS](https://sheetjs.com), Apache 2.0) і шрифт [Inter](https://rsms.me/inter/) (SIL OFL 1.1) лежать у `vendor/`, тож інтернет не потрібен.
 
 ## Автор
 
