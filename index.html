@@ -411,8 +411,8 @@ let fileHandle=null, dirty=false, editIdx=null, saveTimer=null, canWrite=false, 
 const KIOSK=/[?&]kiosk=1/.test(location.search);
 // дескриптор файлу зберігаємо в IndexedDB, щоб після перезапуску браузера не шукати файл заново
 function idb(){return new Promise((ok,no)=>{const q=indexedDB.open('elko_reg',1);q.onupgradeneeded=()=>q.result.createObjectStore('h');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)})}
-async function idbSet(v){try{const db=await idb();db.transaction('h','readwrite').objectStore('h').put(v,'file')}catch(e){}}
-async function idbGet(){try{const db=await idb();return await new Promise(ok=>{const q=db.transaction('h').objectStore('h').get('file');q.onsuccess=()=>ok(q.result||null);q.onerror=()=>ok(null)})}catch(e){return null}}
+async function idbSet(v,key='file'){try{const db=await idb();db.transaction('h','readwrite').objectStore('h').put(v,key)}catch(e){}}
+async function idbGet(key='file'){try{const db=await idb();return await new Promise(ok=>{const q=db.transaction('h').objectStore('h').get(key);q.onsuccess=()=>ok(q.result||null);q.onerror=()=>ok(null)})}catch(e){return null}}
 
 // ---------- збереження стану в браузері (захист від випадкового закриття) ----------
 function persist(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}}
@@ -436,6 +436,29 @@ function ensureCol(name){let i=S.headers.indexOf(name);if(i<0){S.headers.push(na
 function get(r,key){const i=S.map[key];return i>=0?(r[i]??''):''}
 function set(r,key,v){const i=S.map[key];if(i>=0)r[i]=v}
 
+// ---------- початковий файл: з нього беруться інші аркуші ----------
+const READ={type:'array',cellNF:true,cellStyles:true};
+let baseWb=null;
+async function loadBase(){
+  if(baseWb)return;
+  const o=await idbGet('orig'); let buf=o&&o.name===S.fileName?o.buf:null;
+  // реєстрацію почали у старій версії програми: копії в браузері немає, беремо аркуші з самого файлу.
+  // Якщо він зайнятий, помилка йде в save(): краще повторити запис, ніж загубити аркуші
+  if(!buf&&fileHandle&&canWrite)buf=await (await fileHandle.getFile()).arrayBuffer();
+  if(buf)try{baseWb=XLSX.read(buf,READ)}catch(e){}
+}
+// формат чисел у колонках (дати з Google Forms): Excel зберігає дату числом, без формату видно 46296,58
+function colFormats(ws,headerRow,n){
+  const rg=XLSX.utils.decode_range(ws['!ref']), out={};
+  for(let c=0;c<n;c++){
+    const zs=new Set();
+    for(let r=rg.s.r+headerRow+1;r<=rg.e.r;r++){const x=ws[XLSX.utils.encode_cell({r,c:rg.s.c+c})];if(x&&x.t==='n')zs.add(x.z||'General')}
+    const a=[...zs];
+    if(a.length&&a[0]!=='General'&&(a.length===1||a.every(z=>XLSX.SSF.is_date(z))))out[c]=a[0];
+  }
+  return out;
+}
+
 // ---------- відкриття файлу ----------
 async function openFile(){
   try{
@@ -453,7 +476,7 @@ async function load(buf,name,handle){
   let wb,sn,aoa;
   const bad=()=>alert('Файл «'+name+'» не схожий на список учасників. Потрібен Excel-файл (.xlsx) з вивантаженням Google Forms: з колонками ПІБ, Компанія, Email, Телефон.'+(S.rows.length?'\n\nПоточний список «'+S.fileName+'» залишився без змін.':''));
   if(!/\.(xlsx|xls|csv)$/i.test(name)){bad();return}
-  try{wb=XLSX.read(buf,{type:'array'});sn=wb.SheetNames[0];aoa=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,defval:'',raw:true})}
+  try{wb=XLSX.read(buf,READ);sn=wb.SheetNames[0];aoa=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,defval:'',raw:true})}
   catch(e){bad();return}
   // заголовок = перший рядок, де є колонка з ПІБ/ім'ям
   const hr=aoa.findIndex(r=>r.some(c=>/піб|пiб|прізвище|ім'я|name|фіо/i.test(String(c))));
@@ -461,11 +484,12 @@ async function load(buf,name,handle){
   if(!dm||dm.name<0||[dm.company,dm.email,dm.phone].every(x=>x<0)){bad();return}
   if(S.rows.length&&S.fileName&&S.fileName!==name&&!confirm('У програмі є дані з файлу «'+S.fileName+'». Замінити їх новим файлом?'))return;
   fileHandle=handle; canWrite=false; if(handle)idbSet(handle);
+  baseWb=wb; idbSet({name,buf},'orig');
   S.headers=aoa[hr].map(h=>String(h).trim());
   S.rows=aoa.slice(hr+1).filter(r=>r.some(c=>String(c).trim()!==''));
   const w=S.headers.length; S.rows.forEach(r=>{while(r.length<w)r.push('')});
   if(S.fileName!==name){S.event='';S.testDone=false;$('#eventName').value=''}
-  S.sheetName=sn; S.fileName=name;
+  S.sheetName=sn; S.fileName=name; S.fmt=colFormats(wb.Sheets[sn],hr,w);
   S.map=detect(S.headers);
   S.map.status=ensureCol(C_STATUS); S.map.time=ensureCol(C_TIME); S.map.src=ensureCol(C_SRC);
   if(S.map.company<0){S.map.company=ensureCol('Компанія')}
@@ -528,8 +552,10 @@ function backToSetup(){started=false;$('#setup').style.display='';$('#work').sty
 function buildWb(){
   const aoa=[S.headers,...S.rows];
   const ws=XLSX.utils.aoa_to_sheet(aoa);
+  for(const c in S.fmt||{})S.rows.forEach((r,i)=>{const x=ws[XLSX.utils.encode_cell({r:i+1,c:+c})];if(x&&x.t==='n')x.z=S.fmt[c]});
   ws['!cols']=S.headers.map((h,i)=>({wch:Math.min(45,Math.max(8,String(h).length+2,...S.rows.slice(0,200).map(r=>String(r[i]??'').length+1)))}));
   ws['!autofilter']={ref:XLSX.utils.encode_range({s:{r:0,c:0},e:{r:S.rows.length,c:S.headers.length-1}})};
+  if(baseWb&&baseWb.Sheets[S.sheetName]){baseWb.Sheets[S.sheetName]=ws;return baseWb}
   const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,S.sheetName.slice(0,31));
   return wb;
 }
@@ -538,6 +564,7 @@ async function save(manual){
   if(!S.rows.length)return true;
   if(saving){await saving; if(!dirty&&!manual)return true}
   saving=(async()=>{try{
+    await loadBase();
     if(fileHandle&&canWrite){
       const out=XLSX.write(buildWb(),{bookType:'xlsx',type:'array'});
       // запис і закриття файлу: після close() файл вільний, його можна відкрити в Excel

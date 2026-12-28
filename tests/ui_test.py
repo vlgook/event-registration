@@ -9,16 +9,17 @@
 Друк підмінено: перевіряється, що і скільки разів пішло б на принтер, а не сама етикетка.
 Код виходу 0 – усі перевірки пройшли, 1 – є провали.
 """
-import base64, functools, http.server, io, os, re, sys, threading
+import base64, datetime, functools, http.server, io, os, re, sys, threading
 from openpyxl import Workbook, load_workbook
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HEAD = ['№', 'ПІБ', 'Компанія', 'Посада', 'Email', 'Мобільний телефон']
+T = datetime.datetime(2026, 10, 1, 14, 5)
+HEAD = ['Позначка часу', '№', 'ПІБ', 'Компанія', 'Посада', 'Email', 'Мобільний телефон']
 GUESTS = [
-    [1, 'Тестенко Олена', 'ТОВ «Приклад»', 'Інженер', 'olena@example.com', '+380670000001'],
-    [2, 'Зразок Іван Петрович', 'ФОП Зразок', 'Директор', 'ivan@example.com', '0670000002'],
-    [3, 'Пробна Марія', 'ТОВ «Проба»', '', 'maria@example.com', '+380670000003'],
+    [T, 1, 'Тестенко Олена', 'ТОВ «Приклад»', 'Інженер', 'olena@example.com', '+380670000001'],
+    [T, 2, 'Зразок Іван Петрович', 'ФОП Зразок', 'Директор', 'ivan@example.com', '0670000002'],
+    [T, 3, 'Пробна Марія', 'ТОВ «Проба»', '', 'maria@example.com', '+380670000003'],
 ]
 EVENT = 'Тестовий захід · Київ'
 R = []
@@ -50,9 +51,13 @@ FileSystemFileHandle.prototype.createWritable = function (o) {
 """
 
 
-def xlsx(rows):
+def xlsx(rows, extra=False):
     wb = Workbook()
     for r in rows: wb.active.append(r)
+    if extra:
+        ws = wb.create_sheet('Програма')
+        for r in (['Початок', 'Тема', 'Хвилин'], [T, 'Відкриття', 30], [T, 'Доповідь', 45], ['', 'Разом', '=SUM(C2:C3)']): ws.append(r)
+        ws.column_dimensions['B'].width = 40
     out = io.BytesIO(); wb.save(out)
     return out.getvalue()
 
@@ -64,13 +69,24 @@ def put(pg, name, data):
                 [name, base64.b64encode(data).decode()])
 
 
-def saved(pg):
-    """Рядки з файлу після запису: список словників за назвами колонок."""
+def saved_book(pg):
+    """Файл після запису, прочитаний openpyxl."""
     pg.wait_for_function("document.querySelector('#saveState').textContent.startsWith('✓')", timeout=10000)
     b = pg.evaluate("""async () => { const f = await (await (await navigator.storage.getDirectory()).getFileHandle('guests.xlsx')).getFile();
         return btoa(Array.from(new Uint8Array(await f.arrayBuffer()), c => String.fromCharCode(c)).join('')); }""")
-    rows = list(load_workbook(io.BytesIO(base64.b64decode(b))).active.iter_rows(values_only=True))
+    return load_workbook(io.BytesIO(base64.b64decode(b)))
+
+
+def saved(pg):
+    """Рядки списку з файлу: словники за назвами колонок."""
+    rows = list(saved_book(pg).worksheets[0].iter_rows(values_only=True))
     return [dict(zip(rows[0], ['' if v is None else v for v in r])) for r in rows[1:]]
+
+
+def extra_ok(pg):
+    """Другий аркуш цілий: дати, тексти й формула."""
+    wb = saved_book(pg)
+    return wb.sheetnames == ['Sheet', 'Програма'] and [c.value for c in wb['Програма'][2]] == [T, 'Відкриття', 30] and wb['Програма']['C4'].value == '=SUM(C2:C3)'
 
 
 def guest(rows, name):
@@ -101,7 +117,7 @@ with sync_playwright() as p:
     pg.on('dialog', lambda d: (dialogs.append(d.message), d.accept()))
     pg.add_init_script(INIT)
     pg.goto(URL)
-    put(pg, 'guests.xlsx', xlsx([HEAD] + GUESTS))
+    put(pg, 'guests.xlsx', xlsx([HEAD] + GUESTS, extra=True))
     put(pg, 'other.xlsx', xlsx([['Товар', 'Ціна'], ['Кабель', 100]]))
 
     # 1 підготовка
@@ -121,6 +137,8 @@ with sync_playwright() as p:
     ok('час прибуття записано', re.fullmatch(r'\d\d\.\d\d\.\d{4} \d\d:\d\d', str(g.get('Час прибуття'))), g)
     ok('інші гості без відмітки', [r['Присутність'] for r in rows] == ['Так', '', ''], rows)
     ok('дані з форми не змінилися', [[r[h] for h in HEAD] for r in rows] == GUESTS, rows)
+    ok('дата з Google Forms лишається датою', saved_book(pg).worksheets[0]['A2'].is_date and g.get('Позначка часу') == T, g.get('Позначка часу'))
+    ok('другий аркуш лишається у файлі', extra_ok(pg))
     pr = prints(pg)
     ok('на друк пішли 2 етикетки з іменем, компанією і заходом', len(pr) == 1 and len(pr[0]) == 2 and
        all(s.lower() in pr[0][0].lower() for s in ('Тестенко Олена', 'ТОВ «Приклад»', EVENT)), pr)
@@ -177,6 +195,14 @@ with sync_playwright() as p:
     pg.evaluate("window.__pick = 'other.xlsx'"); pg.click('#btnOpen'); pg.wait_for_timeout(500)
     ok('чужий файл відхилено, список лишився', 'не схожий на список' in dialogs[-1] and 'учасників: 4' in pg.inner_text('#st1res'), dialogs[-1:])
     ok('після перезапуску відмітки у файлі цілі', [r['Присутність'] for r in saved(pg)].count('Так') == 3)
+
+    ok('після перезапуску дати й другий аркуш цілі', extra_ok(pg) and guest(saved(pg), 'Пробна Марія').get('Позначка часу') == T)
+
+    # 9 реєстрацію почали у версії, яка ще не зберігала копію початкового файлу
+    pg.evaluate("""() => new Promise(ok => { const q = indexedDB.open('elko_reg', 1); q.onsuccess = () => {
+        const t = q.result.transaction('h', 'readwrite'); t.objectStore('h').delete('orig'); t.oncomplete = () => { q.result.close(); ok(); }; }; })""")
+    pg.reload(); pg.wait_for_selector('#st1.done')
+    ok('без копії в браузері аркуші беруться з файлу', extra_ok(pg))
 
     ok('немає помилок JS', not errs, errs)
     b.close()
