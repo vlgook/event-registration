@@ -76,6 +76,15 @@
 
 Скачайте репозиторій (Code → Download ZIP) і відкрийте `index.html`. Бібліотека для Excel ([SheetJS](https://sheetjs.com), Apache 2.0) і шрифт [Inter](https://rsms.me/inter/) (SIL OFL 1.1) лежать у `vendor/`, тож інтернет не потрібен.
 
+## Автотест
+
+`tests/ui_test.py` проходить шлях гостя у headless Chromium: відкриття файлу, відмітка, гість на місці, дублі, скасування, видалення, зайнятий файл, перезапуск браузера. Записаний Excel перечитується окремою бібліотекою. Друк на принтері тест не перевіряє. GitHub Actions запускає його в кожному pull request.
+
+```
+pip install playwright openpyxl && python -m playwright install chromium
+python tests/ui_test.py
+```
+
 ## Автор
 
 © 2026 Володимир Гук, ELKO Ukraine. Контакт: [toshiba@elko.ua](mailto:toshiba@elko.ua)
