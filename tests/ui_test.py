@@ -204,6 +204,21 @@ with sync_playwright() as p:
     pg.reload(); pg.wait_for_selector('#st1.done')
     ok('без копії в браузері аркуші беруться з файлу', extra_ok(pg))
 
+    # 10 кінець заходу: дані гостей стираються з браузера, Excel-файл лишається
+    pg.wait_for_selector('#btnEnd', state='visible')
+    with pg.expect_navigation(): pg.click('#btnEnd')
+    pg.wait_for_selector('#st1:not(.done)')
+    store = pg.evaluate("localStorage.getItem('elko_reg_v1')") or ''
+    left = pg.evaluate("""() => new Promise(ok => { const q = indexedDB.open('elko_reg', 1); q.onsuccess = () => {
+        const c = q.result.transaction('h').objectStore('h').count(); c.onsuccess = () => { q.result.close(); ok(c.result); }; }; })""")
+    ok('після заходу дані гостей стерто з браузера', 'Тестенко' not in store and 'example.com' not in store and left == 0 and 'Завершити захід' in dialogs[-1], [store[:120], left, dialogs[-1:]])
+    ok('після заходу налаштування етикетки лишилися', '"badge"' in store and '"copies"' in store, store[:120])
+    ok('після заходу кнопка схована, список порожній', not pg.is_visible('#btnEnd') and pg.locator('#list tbody tr').count() == 0)
+    b64 = pg.evaluate("""async () => { const f = await (await (await navigator.storage.getDirectory()).getFileHandle('guests.xlsx')).getFile();
+        return btoa(Array.from(new Uint8Array(await f.arrayBuffer()), c => String.fromCharCode(c)).join('')); }""")
+    rows = list(load_workbook(io.BytesIO(base64.b64decode(b64))).worksheets[0].iter_rows(values_only=True))
+    ok('після заходу Excel-файл з відмітками цілий', [r[rows[0].index('Присутність')] for r in rows[1:]].count('Так') == 3)
+
     ok('немає помилок JS', not errs, errs)
     b.close()
 srv.shutdown()
