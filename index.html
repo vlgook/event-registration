@@ -211,6 +211,7 @@ footer.copy a{color:var(--mute)}
   </div>
   <span id="saveState" class="save"></span>
   <button id="btnSave" class="sm" style="display:none">Зберегти зараз</button>
+  <button id="btnEnd" class="sm" style="display:none" title="Стерти список гостей з цього ноутбука після заходу">Завершити захід</button>
   <button id="btnSettings"><svg class="ico" viewBox="0 0 24 24"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/></svg>Етикетка</button>
   <button id="btnHelp" class="primary"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14"/><path d="M12 17.5h.01"/></svg>Інструкція</button>
 </header>
@@ -379,6 +380,8 @@ footer.copy a{color:var(--mute)}
   <p><b>Вгорі жовте попередження «Не вдалося записати».</b> Excel-файл відкрито в іншій програмі. Закрийте Excel, програма допише відмітки сама.</p>
   <p><b>Браузер закрився або ноутбук перезавантажився.</b> Відкрийте програму знову: усі відмітки на місці. Пройдіть крок 2 «Дозволити запис у файл» ще раз.</p>
   <p><b>Гість реєструвався, але його не знаходить.</b> Спробуйте шукати за компанією або останніми цифрами телефону. Ім'я могли записати з помилкою.</p>
+  <h3>Після заходу</h3>
+  <p><b>Захід закінчився.</b> Натисніть «Завершити захід» угорі. Програма стере імена, телефони й email гостей з цього ноутбука. Excel-файл з відмітками залишиться там, де лежить, налаштування етикетки теж.</p>
   <h3>Друк без вікна підтвердження</h3>
   <p>Запустіть програму файлом <b>«Запуск реєстрації.bat»</b> з репозиторію. Тоді бейджі друкуються одразу на принтер за замовчуванням, тож Toshiba має бути принтером за замовчуванням у Windows.</p>
   <h3>Контакт</h3>
@@ -515,6 +518,7 @@ async function askPerm(){
 
 // ---------- майстер підготовки ----------
 function updateSetup(){
+  $('#btnEnd').style.display=S.rows.length?'':'none';
   const has=S.rows.length>0, ev=(S.event||'').trim().length>=3;
   const st=(id,done,locked,err)=>{const e=$(id);e.classList.toggle('done',!!done);e.classList.toggle('locked',!!locked);e.classList.toggle('err',!!err)};
   st('#st1',has);
@@ -624,6 +628,7 @@ function displayName(r){return String(get(r,'name')).replace(/\s+/g,' ').trim()}
 
 // ---------- список ----------
 function render(){
+  $('#btnEnd').style.display=S.rows.length?'':'none';
   const q=norm($('#search').value);
   const qd=q.replace(/\D/g,'');
   let idx=S.rows.map((r,i)=>i).filter(i=>{
@@ -906,6 +911,22 @@ function enable(){setSaveState()}
 // ---------- події ----------
 $('#btnOpen').onclick=openFile;
 $('#btnSave').onclick=()=>save(true);
+// після заходу: стерти імена, телефони й email гостей з браузера. Сам Excel-файл лишається, де лежав
+async function endEvent(){
+  if(!S.rows.length)return;
+  clearTimeout(saveTimer);
+  if(dirty&&!(canWrite&&await save(false))){
+    alert(canWrite?'Відмітки ще не записані у файл: його відкрито в Excel. Закрийте Excel і натисніть «Завершити захід» ще раз.'
+                  :'Відмітки ще не збережені. Спершу натисніть «Скачати Excel», потім «Завершити захід».');
+    return;
+  }
+  if(!confirm('Завершити захід і стерти дані гостей з цього ноутбука?\n\nСписок «'+S.fileName+'» і копія файлу зникнуть з програми. Сам Excel-файл з відмітками залишиться там, де лежить. Налаштування етикетки збережуться.'))return;
+  clearTimeout(retryTimer); dirty=false;
+  try{localStorage.setItem(LS,JSON.stringify({badge:S.badge}))}catch(e){}
+  try{const db=await idb();await new Promise(ok=>{const t=db.transaction('h','readwrite');t.objectStore('h').clear();t.oncomplete=t.onerror=t.onabort=()=>ok()});db.close()}catch(e){}
+  location.reload();
+}
+$('#btnEnd').onclick=endEvent;
 $('#btnWalkIn').onclick=()=>openEdit(null);
 $('#search').oninput=render;
 $('#search').onkeydown=e=>{
