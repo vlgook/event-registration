@@ -87,6 +87,10 @@ pip install playwright openpyxl && python -m playwright install chromium
 python tests/ui_test.py
 ```
 
+## Ліцензія
+
+[MIT](LICENSE). SheetJS і шрифт Inter у `vendor/` мають власні ліцензії: Apache 2.0 і SIL OFL 1.1.
+
 ## Автор
 
 © 2026 Володимир Гук, ELKO Ukraine. Контакт: [toshiba@elko.ua](mailto:toshiba@elko.ua)
