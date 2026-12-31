@@ -93,4 +93,4 @@ python tests/ui_test.py
 
 ## Автор
 
-© 2026 Володимир Гук, ELKO Ukraine. Контакт: [toshiba@elko.ua](mailto:toshiba@elko.ua)
+© 2026 Володимир Гук. Місце роботи: ELKO Ukraine. Контакт: [toshiba@elko.ua](mailto:toshiba@elko.ua)
